@@ -1,3 +1,10 @@
+# [2.8.0](https://github.com/IdanShalem/react-broadcast-sync/compare/v2.7.0...v2.8.0) (2026-12-01)
+
+
+### Features
+
+* add useTabPresence hook for live tab presence ([#84](https://github.com/IdanShalem/react-broadcast-sync/issues/84)) ([440f396](https://github.com/IdanShalem/react-broadcast-sync/commit/440f396d1fe862415e5fed262c56c1d342ca6d55)), closes [#72](https://github.com/IdanShalem/react-broadcast-sync/issues/72)
+
 # [2.7.0](https://github.com/IdanShalem/react-broadcast-sync/compare/v2.6.0...v2.7.0) (2026-11-18)
 
 
