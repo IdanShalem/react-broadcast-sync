@@ -100,6 +100,30 @@ Use this hook for one current value per key, not arbitrary message history. It o
 
 BroadcastChannel is a same-origin/partition transport, not authentication or authorization. Payload validation and version checks are not a security boundary. Business records and permissions still need an authoritative server. A closed last peer loses the shared value; do not use this as durable storage.
 
+### `useTabPresence` Hook
+
+> Available in react-broadcast-sync 2.8.0 and later.
+
+```tsx
+import { useTabPresence } from 'react-broadcast-sync';
+
+const { tabs, count, error } = useTabPresence('dashboard', {
+  heartbeatMs: 5000,
+  staleAfterMs: 15000,
+});
+
+// tabs: [{ source: 'tab-a1', lastSeen: 1730000000000, stale: false, self: true }, ...]
+```
+
+Use this hook for a live list of the tabs currently open on a channel. Each tab announces itself on mount and every `heartbeatMs`, and says goodbye on unmount and `pagehide`. It opens its own reserved protocol channel: presence packets never reach `onMessage` or the `messages` log of `useBroadcastChannel`/`BroadcastProvider`. All participants use `useTabPresence` with the same channel and namespace. The raw transport name is reserved and is not a public API.
+
+- **Entries:** `tabs` lists this tab first (`self: true`), then peers sorted by source name; `count` is `tabs.length` including this tab. `lastSeen` is the local timestamp of the tab's last heartbeat. A peer turns `stale` after roughly two missed heartbeats and is dropped after `staleAfterMs` without any heartbeat.
+- **Not proof of closure:** a crashed or browser-frozen tab sends no goodbye, so absence of heartbeats is only a hint that the tab is gone, not proof. Background tabs throttle timers; keep `heartbeatMs` (default 5000) and `staleAfterMs` (default 15000) generous.
+- **Options:** `namespace` (default `''`), `heartbeatMs` (finite, > 0), `staleAfterMs` (finite, > `heartbeatMs`), `sourceName` (default: a generated `tab-xxxxxxxx` name, stable for the mounted component). Two tabs sharing a source name cannot tell each other apart.
+- **Lifecycle:** channel, namespace, timing or source changes close the old connection and rejoin. React StrictMode cleanup/remount is supported. Unmount and `pagehide` announce the departure so remaining tabs drop it at once instead of waiting for the stale window.
+- **Errors:** `error` is `string | null`. Invalid options and unsupported browsers report an error and open no connection. A failed heartbeat send reports the error and the next heartbeat tries again.
+- **Out of scope:** no leader election (presence is the building block for it) and no cross-device presence. BroadcastChannel is a same-origin/partition transport, not authentication: any tab can claim any source name.
+
 ### `useBroadcastChannel` Hook
 
 ```typescript
