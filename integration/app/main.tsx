@@ -3,13 +3,17 @@ import { createRoot } from 'react-dom/client';
 import { useBroadcastChannel } from '../../src';
 import { OptimisticTask } from '../../examples/optimistic-task';
 import { useSyncedState } from '../../src/hooks/useSyncedState';
+import { useTabPresence } from '../../src/hooks/useTabPresence';
 
 // Recovery lab (opt-in via ?recoveryLab=1): capture the hook's channel objects
 // so tests can close the held channel out of band, and let tests arm
 // "born-dead" recreations. Plain specs never install this.
 const heldChannels: BroadcastChannel[] = [];
 let bornDead = false;
-if (new URLSearchParams(window.location.search).has('recoveryLab')) {
+if (
+  new URLSearchParams(window.location.search).has('recoveryLab') ||
+  new URLSearchParams(window.location.search).has('presenceLab')
+) {
   const RealBroadcastChannel = window.BroadcastChannel;
   class CapturingBroadcastChannel extends RealBroadcastChannel {
     constructor(name: string) {
@@ -263,6 +267,49 @@ function DraftStateApp() {
     </div>
   );
 }
+function PresencePanel({ params }: { params: URLSearchParams }) {
+  const { tabs, count, error } = useTabPresence(params.get('channel') || 'presence-it', {
+    namespace: params.get('namespace') || undefined,
+    sourceName: params.get('source') || undefined,
+    heartbeatMs: params.has('heartbeatMs') ? Number(params.get('heartbeatMs')) : undefined,
+    staleAfterMs: params.has('staleAfterMs') ? Number(params.get('staleAfterMs')) : undefined,
+  });
+  return (
+    <div>
+      <div data-testid="presence-count">{count}</div>
+      <div data-testid="presence-error">{error || ''}</div>
+      <ul data-testid="presence-tabs">
+        {tabs.map(tab => (
+          <li
+            key={tab.source}
+          >{`${tab.source}|${tab.stale ? 'stale' : 'fresh'}${tab.self ? '|self' : ''}`}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PresenceApp() {
+  const params = new URLSearchParams(window.location.search);
+  const [mounted, setMounted] = useState(true);
+  const lab = (window as unknown as { __recoveryLab?: { killHeld: () => void } }).__recoveryLab;
+  return (
+    <div>
+      <button data-testid="presence-leave" onClick={() => setMounted(false)}>
+        Leave
+      </button>
+      {params.has('presenceLab') && lab ? (
+        // Simulates a crash or browser-frozen tab: the channel dies out of band,
+        // so no goodbye is announced and heartbeats stop reaching peers.
+        <button data-testid="presence-crash" onClick={() => lab.killHeld()}>
+          Crash
+        </button>
+      ) : null}
+      {mounted ? <PresencePanel params={params} /> : null}
+    </div>
+  );
+}
+
 function MultiHookApp() {
   const [firstMounted, setFirstMounted] = useState(true);
   const sameSource = new URLSearchParams(window.location.search).has('sameSource');
@@ -290,6 +337,10 @@ createRoot(document.getElementById('root')!).render(
   ) : new URLSearchParams(window.location.search).has('draftState') ? (
     <React.StrictMode>
       <DraftStateApp />
+    </React.StrictMode>
+  ) : new URLSearchParams(window.location.search).has('presence') ? (
+    <React.StrictMode>
+      <PresenceApp />
     </React.StrictMode>
   ) : new URLSearchParams(window.location.search).has('multiHook') ? (
     <MultiHookApp />

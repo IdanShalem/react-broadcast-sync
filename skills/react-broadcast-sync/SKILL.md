@@ -1,6 +1,6 @@
 ---
 name: react-broadcast-sync
-description: Use when adding cross-tab messaging or state sync to a React app with the react-broadcast-sync package (useBroadcastChannel, BroadcastProvider, useSyncedState). Covers syncing state between tabs, giving late-opened tabs the current state, and common mistakes.
+description: Use when adding cross-tab messaging or state sync to a React app with the react-broadcast-sync package (useBroadcastChannel, BroadcastProvider, useSyncedState, useTabPresence). Covers syncing state between tabs, giving late-opened tabs the current state, listing which tabs are open, and common mistakes.
 ---
 
 # react-broadcast-sync
@@ -14,6 +14,7 @@ Cross-tab messaging for React over the browser `BroadcastChannel` API. Version 2
 - Messages are not replayed. A tab opened later sees only messages sent after it opened.
 - Deduplication is by message ID, not content.
 - `useBroadcastChannel` does not replicate state automatically. `useSyncedState` (2.2.0+) requests and shares one current value per key on a separate protocol channel.
+- `useTabPresence` (2.8.0+) keeps a live list of open tabs with heartbeats on its own protocol channel. A silent tab is only probably gone, never proven closed.
 - The package collects no telemetry; the `telemetry` option is a deprecated no-op. Do not add it.
 
 ## Install
@@ -143,6 +144,10 @@ postMessage('cart:clear'); // undefined payload: second argument optional
 ```
 
 `onMessage` keys, `registeredTypes`, the `types` filters and `getLatestMessage({ type })` are checked against the map. Types only: no runtime validation, no wire-format change. Omitting the generic keeps the loose `string` / `any` behavior.
+
+## Tab presence (2.8.0+)
+
+Use `useTabPresence(channel, { namespace, heartbeatMs, staleAfterMs, sourceName })` for "which tabs are open right now". Returns `{ tabs, count, error }`: `tabs` lists this tab first (`self: true`), then peers sorted by source name, each `{ source, lastSeen, stale, self }`; `count` includes this tab. Each tab announces itself on mount and every `heartbeatMs` (default 5000) and says goodbye on unmount and `pagehide`. A peer turns `stale` after roughly two missed heartbeats and is dropped after `staleAfterMs` (default 15000, must exceed `heartbeatMs`). A crashed or browser-frozen tab sends no goodbye and background tabs throttle timers, so a missing heartbeat is a hint, not proof the tab closed; keep the defaults generous. Presence packets never reach `onMessage` or the `messages` log. No leader election, no cross-device presence, and no authentication: any tab can claim any source name. This API requires 2.8.0 or later.
 
 ## More
 

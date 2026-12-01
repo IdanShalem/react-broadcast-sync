@@ -1,0 +1,75 @@
+---
+title: useTabPresence
+description: A live list of the tabs currently open on a channel, built on heartbeats with stale detection and departure announcements.
+head:
+  - tag: script
+    attrs:
+      type: application/ld+json
+    content: '{"@context": "https://schema.org", "@type": "TechArticle", "headline": "useTabPresence", "description": "A live list of the tabs currently open on a channel, built on heartbeats with stale detection and departure announcements.", "url": "https://react-broadcast-sync-docs.vercel.app/api/use-tab-presence/", "author": {"@type": "Person", "name": "Idan Shalem"}}'
+  - tag: script
+    attrs:
+      type: application/ld+json
+    content: '{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Docs", "item": "https://react-broadcast-sync-docs.vercel.app/"}, {"@type": "ListItem", "position": 2, "name": "useTabPresence", "item": "https://react-broadcast-sync-docs.vercel.app/api/use-tab-presence/"}]}'
+---
+
+Available in **2.8.0 and later**. This hook keeps a continuously updated list of the tabs currently open on a channel, so apps can answer "2 tabs open" or "another tab is already editing" without writing their own heartbeat loop.
+
+```tsx
+import { useTabPresence } from 'react-broadcast-sync';
+
+export default function OpenTabs() {
+  const { tabs, count, error } = useTabPresence('dashboard', {
+    heartbeatMs: 5000,
+    staleAfterMs: 15000,
+  });
+  return (
+    <section>
+      <p>{count} tabs open</p>
+      <ul>
+        {tabs.map(tab => (
+          <li key={tab.source}>
+            {tab.source}
+            {tab.self ? ' (this tab)' : tab.stale ? ' (stale)' : ''}
+          </li>
+        ))}
+      </ul>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+```
+
+Each tab announces itself on mount and every `heartbeatMs`, and says goodbye on unmount and `pagehide`. All participants must use the same channel and namespace. The hook opens its own reserved protocol connection: presence packets never reach `onMessage` or the `messages` log of [useBroadcastChannel](/api/use-broadcast-channel/) or `BroadcastProvider`. Do not use its raw transport name as an application API.
+
+## Return value
+
+`{ tabs, count, error }`
+
+- `tabs`: this tab first (`self: true`), then peers sorted by source name. Each entry is `{ source, lastSeen, stale, self }`, where `lastSeen` is the local timestamp of that tab's last heartbeat.
+- `count`: `tabs.length`, including this tab.
+- `error`: `string | null`. Invalid options and unsupported browsers report an error and open no connection. A failed heartbeat send reports the error and the next heartbeat tries again.
+
+## Options
+
+| Option         | Default                  | Meaning                                                                                                      |
+| -------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `namespace`    | `''`                     | Isolates groups on the same channel name.                                                                    |
+| `heartbeatMs`  | `5000`                   | Interval between this tab's heartbeats. Finite, greater than 0.                                              |
+| `staleAfterMs` | `15000`                  | Drop a tab with no heartbeat for this long. Finite, greater than `heartbeatMs`.                              |
+| `sourceName`   | generated `tab-xxxxxxxx` | This tab's identity, stable for the mounted component. Two tabs sharing a name cannot tell each other apart. |
+
+## Stale is a hint, not proof
+
+A peer turns `stale` after roughly two missed heartbeats (`2 x heartbeatMs`) and is dropped after `staleAfterMs` without any heartbeat. A crashed or browser-frozen tab sends no goodbye, so absence of heartbeats only suggests the tab is gone. Background tabs also throttle timers, which can delay heartbeats from a perfectly healthy tab. Keep the defaults generous and treat a stale entry as "probably gone", not "closed". An explicit unmount or `pagehide` announces the departure, so remaining tabs drop a gracefully closed tab at once instead of waiting for the stale window.
+
+## Lifecycle
+
+Channel, namespace, timing or source changes close the old connection and rejoin. React StrictMode cleanup/remount is supported, and React 16.8+ works. Timers and listeners are cleaned up on unmount.
+
+## Out of scope
+
+No leader election (presence is the building block for it) and no cross-device presence. BroadcastChannel is a same-origin/partition transport, not authentication or authorization: any tab can claim any source name.
+
+## Choose the right API
+
+Use this hook for "which tabs are open right now". Use [useSyncedState](/api/use-synced-state/) for one current value per key, and [useBroadcastChannel](/api/use-broadcast-channel/) for application events. The manual [tab presence recipe](/recipes/tab-presence/) with `ping()` still works when you only need an on-demand snapshot instead of a live list.

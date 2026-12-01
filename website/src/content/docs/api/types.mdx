@@ -107,3 +107,29 @@ type TypedGetLatestMessage<TMap> = ...;
 ```
 
 `BroadcastOptions<TMap>`, `BroadcastActions<TMap>`, `BroadcastProviderProps<TMap>` and the clear/history option types all accept the map as an optional generic that defaults to the loose behavior.
+
+## Tab presence types (2.8.0+)
+
+Types of [useTabPresence](/api/use-tab-presence/), exported from the package root.
+
+```ts
+interface TabPresenceOptions {
+  namespace?: string;
+  heartbeatMs?: number; // default 5000
+  staleAfterMs?: number; // default 15000, must exceed heartbeatMs
+  sourceName?: string;
+}
+
+interface TabPresenceEntry {
+  source: string;
+  lastSeen: number;
+  stale: boolean;
+  self: boolean;
+}
+
+interface TabPresenceResult {
+  tabs: TabPresenceEntry[]; // this tab first (self: true), then peers by source name
+  count: number; // tabs.length, including this tab
+  error: string | null;
+}
+```
