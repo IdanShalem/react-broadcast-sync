@@ -156,6 +156,11 @@ interface BroadcastOptions {
   recovery?: 'manual' | 'auto'; // Transport recovery policy (default: 'auto'). Recreates a provably dead channel and retries that send once; 'manual' opts out.
   maxRecoveryAttempts?: number; // Max consecutive automatic recovery attempts before giving up (default: 3).
   onChannelRecovered?: () => void; // Fired after a successful automatic recovery; use it to resync. Missed messages are never replayed.
+  acknowledgment?: boolean; // Opt-in delivery acknowledgement between tabs (default: false). Tracks each sent message until another tab acknowledges it, resending the same message ID on timeout.
+  ackTimeoutMs?: number; // Ms to wait for an acknowledgement before resending the same message (default: 1000). Only with acknowledgment.
+  maxAckRetries?: number; // Resends of the same message after the first send when unacknowledged (default: 2). Only with acknowledgment.
+  onMessageAcknowledged?: (message: BroadcastMessage, ackedBy: string) => void; // Fired once per sent message on its first acknowledgement. Only with acknowledgment.
+  onMessageDeliveryFailed?: (message: BroadcastMessage) => void; // Fired when no acknowledgement arrived after every retry, or close/unmount cut the wait short. Only with acknowledgment.
   telemetry?: boolean; // Deprecated no-op.
 }
 ```
@@ -177,6 +182,11 @@ interface BroadcastOptions {
 | `recovery`                  | `'auto'`      | `'manual'` opts out of auto-recovery        |
 | `maxRecoveryAttempts`       | `3`           | Cap on consecutive recovery attempts        |
 | `onChannelRecovered`        | `undefined`   | Resync callback after automatic recovery    |
+| `acknowledgment`            | `false`       | Opt-in delivery acknowledgement             |
+| `ackTimeoutMs`              | `1000`        | Ack wait before resending the same message  |
+| `maxAckRetries`             | `2`           | Resends after the first send                |
+| `onMessageAcknowledged`     | `undefined`   | First-acknowledgement callback              |
+| `onMessageDeliveryFailed`   | `undefined`   | Delivery-failure callback                   |
 | `telemetry`                 | `false`       | Deprecated no-op. No telemetry is collected |
 
 #### Return Value
@@ -206,22 +216,22 @@ interface BroadcastActions {
 
 Returns an object with:
 
-| Property                   | Type                 | Description                                                                                                                                                                                                                                                                       |
-| -------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- |
-| `channelName`              | `string`             | The resolved channel name (includes namespace)                                                                                                                                                                                                                                    |
-| `messages`                 | `BroadcastMessage[]` | All received messages from other tabs                                                                                                                                                                                                                                             |
-| `sentMessages`             | `BroadcastMessage[]` | Local send attempts (including queued/failed sends), not delivery acknowledgements                                                                                                                                                                                                |
-| `postMessage()`            | `function`           | Send a message to all tabs (fire-and-forget)                                                                                                                                                                                                                                      |
-| `sendMessage()`            | `function`           | Promise-returning send: resolves with the sent message once it was handed to the channel (after batching and at most one auto-recovery retry); rejects on an unclonable payload, a closed/unrecovered channel, or a failed flush on close/unmount. Not a delivery acknowledgement |     |
-| `clearReceivedMessages()`  | `function`           | Clear received messages. No filters ⇒ clear all. With filters, a message is deleted only if it matches **every** provided filter (`ids`, `types`, `sources`). Empty arrays act as wildcards.                                                                                      |
-| `clearSentMessages()`      | `function`           | Clear messages this tab sent (same matching rules). Pass `sync: true` to broadcast the clear to other tabs.                                                                                                                                                                       |
-| `getLatestMessage()`       | `function`           | Get the latest message matching optional filters (`type`, `source`). Returns the most recent message that matches, or `null` if none.                                                                                                                                             |
-| `requestMessagesHistory()` | `function`           | Ask other open tabs to replay recent messages into `messages`. Replayed entries carry `isHistory: true` and never fire `onMessage`. Options: `types` (filter), `limit` (max recent messages each tab sends back, default 50, up to 500).                                          |
-| `ping(timeoutMs?)`         | `function`           | Ping other tabs on the channel and collect their source names. `timeoutMs` (default: 300ms) controls how long to wait for responses before resolving. Returns a Promise of string array.                                                                                          |
-| `isPingInProgress`         | `boolean`            | `true` while a ping is active, otherwise `false`.                                                                                                                                                                                                                                 |
-| `closeChannel()`           | `function`           | Explicitly closes the broadcast channel and removes event listeners. Safe to call multiple times.                                                                                                                                                                                 |
-| `reconnect()`              | `function`           | Explicitly recreates the channel after a creation failure or a deliberate `closeChannel()`. Returns `false` (no-op) while a connection is open. Never runs automatically. Keeps source identity and message logs; does not resend or replay missed messages.                      |
-| `error`                    | `string \| null`     | Any runtime error from the channel                                                                                                                                                                                                                                                |
+| Property                   | Type                 | Description                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --- |
+| `channelName`              | `string`             | The resolved channel name (includes namespace)                                                                                                                                                                                                                                                                                                                                 |
+| `messages`                 | `BroadcastMessage[]` | All received messages from other tabs                                                                                                                                                                                                                                                                                                                                          |
+| `sentMessages`             | `BroadcastMessage[]` | Local send attempts (including queued/failed sends), not delivery acknowledgements                                                                                                                                                                                                                                                                                             |
+| `postMessage()`            | `function`           | Send a message to all tabs (fire-and-forget)                                                                                                                                                                                                                                                                                                                                   |
+| `sendMessage()`            | `function`           | Promise-returning send: resolves with the sent message once it was handed to the channel (after batching and at most one auto-recovery retry); rejects on an unclonable payload, a closed/unrecovered channel, or a failed flush on close/unmount. Not a delivery acknowledgement. With `acknowledgment: true`, resolves on the first acknowledgement from another tab instead |     |
+| `clearReceivedMessages()`  | `function`           | Clear received messages. No filters ⇒ clear all. With filters, a message is deleted only if it matches **every** provided filter (`ids`, `types`, `sources`). Empty arrays act as wildcards.                                                                                                                                                                                   |
+| `clearSentMessages()`      | `function`           | Clear messages this tab sent (same matching rules). Pass `sync: true` to broadcast the clear to other tabs.                                                                                                                                                                                                                                                                    |
+| `getLatestMessage()`       | `function`           | Get the latest message matching optional filters (`type`, `source`). Returns the most recent message that matches, or `null` if none.                                                                                                                                                                                                                                          |
+| `requestMessagesHistory()` | `function`           | Ask other open tabs to replay recent messages into `messages`. Replayed entries carry `isHistory: true` and never fire `onMessage`. Options: `types` (filter), `limit` (max recent messages each tab sends back, default 50, up to 500).                                                                                                                                       |
+| `ping(timeoutMs?)`         | `function`           | Ping other tabs on the channel and collect their source names. `timeoutMs` (default: 300ms) controls how long to wait for responses before resolving. Returns a Promise of string array.                                                                                                                                                                                       |
+| `isPingInProgress`         | `boolean`            | `true` while a ping is active, otherwise `false`.                                                                                                                                                                                                                                                                                                                              |
+| `closeChannel()`           | `function`           | Explicitly closes the broadcast channel and removes event listeners. Safe to call multiple times.                                                                                                                                                                                                                                                                              |
+| `reconnect()`              | `function`           | Explicitly recreates the channel after a creation failure or a deliberate `closeChannel()`. Returns `false` (no-op) while a connection is open. Never runs automatically. Keeps source identity and message logs; does not resend or replay missed messages.                                                                                                                   |
+| `error`                    | `string \| null`     | Any runtime error from the channel                                                                                                                                                                                                                                                                                                                                             |
 
 #### Requesting message history
 
@@ -426,6 +436,41 @@ What never triggers recovery:
 - Silence. A channel that can still send but no longer receives is indistinguishable from a quiet one, so no automatic policy watches for it. If your application needs that, close and reconnect on its own schedule.
 
 Recovery is bounded: after `maxRecoveryAttempts` consecutive failed attempts the channel stays down, `error` reports that the channel is closed, and only an explicit `reconnect()` revives it. `onChannelRecovered` is your resync point: the library restores the transport, never the missed data.
+
+#### Delivery Acknowledgement (opt-in)
+
+`BroadcastChannel` delivers to every other open tab, but it never tells the sender whether a message arrived. For messages that must not be lost silently - a "sync now" signal, a critical command - enable `acknowledgment`:
+
+```tsx
+const { sendMessage, postMessage } = useBroadcastChannel('checkout', {
+  acknowledgment: true,
+  ackTimeoutMs: 1000, // default; resend when no acknowledgement arrived
+  maxAckRetries: 2, // default; up to 3 sends in total
+  onMessageAcknowledged: (message, ackedBy) => {
+    // `ackedBy` is the source name of the first tab that confirmed
+  },
+  onMessageDeliveryFailed: message => {
+    // no tab acknowledged after every retry
+  },
+});
+
+try {
+  await sendMessage('order-placed', { id: 42 });
+  // resolved: at least one other tab's hook received the message
+} catch {
+  // no tab acknowledged after every retry
+}
+```
+
+How it works: a receiving tab answers every arriving message with an automatic acknowledgement. The sender waits `ackTimeoutMs`, then reposts the SAME message (same ID, so receivers deduplicate the retry and never deliver it twice) up to `maxAckRetries` times. The first acknowledgement wins; acknowledgements from further tabs are ignored.
+
+What acknowledgement means - and what it does not:
+
+- It means "another tab's hook received the message". The acknowledgement is sent on arrival, before that tab's own `registeredTypes`/expiry filtering, and it never means the message was processed.
+- With `acknowledgment: true`, an awaited `sendMessage` resolves on the first acknowledgement instead of on channel handoff, and rejects when no tab acknowledged after every retry. `postMessage` stays fire-and-forget; use the callbacks for its outcome.
+- Enable it on every tab that should confirm delivery. A tab running without the option never acknowledges, so with no acknowledging tab open every send is retried and then reported through `onMessageDeliveryFailed` - call `ping()` first when that matters.
+- `closeChannel()`/unmount cuts every pending acknowledgement wait short: the send rejects and `onMessageDeliveryFailed` fires, since no acknowledgement can arrive on a closed channel.
+- Internal protocol messages are never acknowledged or tracked. `useSyncedState` and `useTabPresence` run their own protocols and are unaffected.
 
 #### `onMessage` Callbacks
 

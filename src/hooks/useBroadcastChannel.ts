@@ -22,6 +22,7 @@ import {
   isMessageExpired,
   createMessage,
   getInternalMessageType,
+  isInternalType,
   isValidInternalClearMessage,
   debounce,
 } from '../utils/messageUtils';
@@ -42,6 +43,7 @@ const INTERNAL_MESSAGE_TYPES: Record<string, InternalMessage> = {
   PONG: 'PONG',
   REQUEST_MESSAGES_HISTORY: 'REQUEST_MESSAGES_HISTORY',
   MESSAGES_HISTORY_RESPONSE: 'MESSAGES_HISTORY_RESPONSE',
+  MESSAGE_ACK: 'MESSAGE_ACK',
 } as const;
 
 let flushSyncFn: undefined | ((cb: () => void) => void) = undefined;
@@ -108,6 +110,11 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
     recovery = 'auto',
     maxRecoveryAttempts = 3,
     onChannelRecovered,
+    acknowledgment = false,
+    ackTimeoutMs = 1000,
+    maxAckRetries = 2,
+    onMessageAcknowledged,
+    onMessageDeliveryFailed,
   } = looseOptions;
 
   // State
@@ -136,6 +143,28 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
   onMessageRef.current = onMessage;
   const onChannelRecoveredRef = useRef<(() => void) | undefined>(onChannelRecovered);
   onChannelRecoveredRef.current = onChannelRecovered;
+  // Sent messages awaiting a delivery acknowledgement from another tab,
+  // keyed by message ID. Only populated with `acknowledgment: true`. The
+  // sendMessage promise of a tracked send lives here until the first
+  // acknowledgement or the final failed retry settles it.
+  const pendingAcksRef = useRef(
+    new Map<
+      string,
+      {
+        message: BroadcastMessage;
+        attempts: number;
+        timer: ReturnType<typeof setTimeout> | null;
+        pending?: {
+          resolve: (message: BroadcastMessage) => void;
+          reject: (error: unknown) => void;
+        };
+      }
+    >()
+  );
+  const onMessageAcknowledgedRef = useRef(onMessageAcknowledged);
+  onMessageAcknowledgedRef.current = onMessageAcknowledged;
+  const onMessageDeliveryFailedRef = useRef(onMessageDeliveryFailed);
+  onMessageDeliveryFailedRef.current = onMessageDeliveryFailed;
   // Consecutive automatic recovery attempts; reset by every successful send
   const recoveryAttemptsRef = useRef(0);
   // Bridge: postMessage/ping are defined before attemptAutoRecovery below
@@ -185,6 +214,11 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
         channelName,
         namespace
       ),
+      MESSAGE_ACK: getInternalMessageType(
+        INTERNAL_MESSAGE_TYPES.MESSAGE_ACK,
+        channelName,
+        namespace
+      ),
     }),
     [channelName, namespace]
   );
@@ -229,6 +263,133 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       }
     }
   }, []);
+
+  // End one acknowledgement wait: drop the entry, reject its sendMessage
+  // promise (when the send came from sendMessage) and report the failure.
+  const failAckEntry = useCallback(
+    (id: string, failure: unknown) => {
+      const entry = pendingAcksRef.current.get(id);
+      if (!entry) return;
+      if (entry.timer) clearTimeout(entry.timer);
+      pendingAcksRef.current.delete(id);
+      entry.pending?.reject(failure);
+      try {
+        onMessageDeliveryFailedRef.current?.(entry.message);
+      } catch (e) {
+        debug.error({
+          action: 'onMessageDeliveryFailed',
+          channelName: resolvedChannelName,
+          originalError: e instanceof Error ? e.message : String(e),
+        });
+      }
+    },
+    [resolvedChannelName]
+  );
+
+  // (Re)arm the acknowledgement timeout of a tracked message. When it fires
+  // without an acknowledgement, the SAME message object is reposted (same
+  // ID, so receivers deduplicate the retry) until `maxAckRetries` is
+  // exhausted. A repost on a provably dead channel goes through the same
+  // one-time automatic recovery as any other send.
+  const scheduleAckRetry = useCallback(
+    (id: string) => {
+      const entry = pendingAcksRef.current.get(id);
+      if (!entry) return;
+      entry.timer = setTimeout(() => {
+        entry.timer = null;
+        if (pendingAcksRef.current.get(id) !== entry) return;
+        if (entry.attempts >= maxAckRetries) {
+          failAckEntry(
+            id,
+            new Error(`Message was not acknowledged by any tab after ${entry.attempts + 1} sends`)
+          );
+          return;
+        }
+        const channelCurrent = channel.current;
+        if (!channelCurrent) {
+          failAckEntry(id, new Error(downChannelError()));
+          return;
+        }
+        entry.attempts += 1;
+        try {
+          channelCurrent.postMessage(entry.message);
+          recoveryAttemptsRef.current = 0;
+          debug.message.sent(entry.message);
+          scheduleAckRetry(id);
+        } catch (e) {
+          const recovered =
+            isChannelClosedError(e) &&
+            attemptAutoRecoveryRef.current?.(channelCurrent, () => {
+              channel.current?.postMessage(entry.message);
+            });
+          if (recovered) {
+            scheduleAckRetry(id);
+            return;
+          }
+          failAckEntry(id, e instanceof Error ? e : new Error('Failed to send message'));
+        }
+      }, ackTimeoutMs);
+    },
+    [ackTimeoutMs, maxAckRetries, failAckEntry]
+  );
+
+  // Track a message that was just handed to the channel until another tab
+  // acknowledges it. The sendMessage promise of the send (when there is one)
+  // moves here and settles with the acknowledgement outcome.
+  const startAckTracking = useCallback(
+    (
+      message: BroadcastMessage,
+      pending?: {
+        resolve: (message: BroadcastMessage) => void;
+        reject: (error: unknown) => void;
+      }
+    ) => {
+      pendingAcksRef.current.set(message.id, { message, attempts: 0, timer: null, pending });
+      scheduleAckRetry(message.id);
+    },
+    [scheduleAckRetry]
+  );
+
+  // Move every message of a batch that is ABOUT to be posted into
+  // acknowledgement tracking. Tracking starts before posting: with
+  // synchronous delivery an acknowledgement can already arrive during
+  // postMessage, and an early acknowledgement must not be missed.
+  const trackBatchForAck = useCallback(
+    (batch: BroadcastMessage[]) => {
+      for (const message of batch) {
+        const pending = pendingSendsRef.current.get(message.id);
+        pendingSendsRef.current.delete(message.id);
+        startAckTracking(message, pending);
+      }
+    },
+    [startAckTracking]
+  );
+
+  // The post of a tracked batch provably failed: drop the tracking again
+  // and reject the sendMessage promises with the send failure. A failed
+  // send is not an acknowledgement failure, so onMessageDeliveryFailed
+  // does not fire here.
+  const untrackFailedBatch = useCallback((batch: BroadcastMessage[], failure: unknown) => {
+    for (const message of batch) {
+      const entry = pendingAcksRef.current.get(message.id);
+      if (!entry) continue;
+      if (entry.timer) clearTimeout(entry.timer);
+      pendingAcksRef.current.delete(message.id);
+      entry.pending?.reject(failure);
+    }
+  }, []);
+
+  // Cut every outstanding acknowledgement wait short: after a close no
+  // acknowledgement can arrive, so a wait would only fail later on a dead
+  // channel.
+  const rejectPendingAcks = useCallback(
+    (failure: Error) => {
+      for (const id of [...pendingAcksRef.current.keys()]) {
+        failAckEntry(id, failure);
+      }
+    },
+    [failAckEntry]
+  );
 
   const ping = useCallback(
     (timeoutMs: number = 300): Promise<string[]> => {
@@ -349,11 +510,12 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
           settlePendingSends(batch, new Error('Failed to send message'));
           return;
         }
+        if (acknowledgment) trackBatchForAck(batch);
         try {
           channelCurrent.postMessage(batch);
           recoveryAttemptsRef.current = 0;
           setError(null);
-          settlePendingSends(batch);
+          if (!acknowledgment) settlePendingSends(batch);
         } catch (e) {
           const recovered =
             isChannelClosedError(e) &&
@@ -361,7 +523,9 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
               channel.current?.postMessage(batch);
             });
           if (recovered) {
-            settlePendingSends(batch);
+            if (!acknowledgment) settlePendingSends(batch);
+            // Tracked messages stay tracked: the recovery retry reposted
+            // them and their acknowledgement waits continue.
           } else {
             const error = 'Failed to send message';
             debug.error({
@@ -372,12 +536,24 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
             });
             setErrorMessage(error);
             batchingErrorRef.current = true;
-            settlePendingSends(batch, e);
+            if (acknowledgment) {
+              untrackFailedBatch(batch, e);
+            } else {
+              settlePendingSends(batch, e);
+            }
           }
         }
       }, batchingDelayMs);
     },
-    [batchingDelayMs, resolvedChannelName, setErrorMessage, settlePendingSends]
+    [
+      batchingDelayMs,
+      resolvedChannelName,
+      setErrorMessage,
+      settlePendingSends,
+      acknowledgment,
+      trackBatchForAck,
+      untrackFailedBatch,
+    ]
   );
 
   const postMessage = useCallback(
@@ -400,7 +576,16 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       const shouldSendImmediately =
         !batchingDelayMs || batchingDelayMs < 0 || excludedBatchMessageTypes.includes(messageType);
       if (shouldSendImmediately) {
-        sendImmediately(channelCurrent, message, messageType);
+        // Track before posting: with synchronous delivery the
+        // acknowledgement can already arrive during postMessage.
+        if (acknowledgment) startAckTracking(message);
+        const outcome = sendImmediately(channelCurrent, message, messageType);
+        if (acknowledgment && !outcome.sent) {
+          untrackFailedBatch(
+            [message],
+            outcome.failure instanceof Error ? outcome.failure : new Error('Failed to send message')
+          );
+        }
       } else {
         batchingMessagesRef.current.push(message);
         scheduleBatchFlush(channelCurrent, messageType);
@@ -415,6 +600,9 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       excludedBatchMessageTypes,
       sendImmediately,
       scheduleBatchFlush,
+      acknowledgment,
+      startAckTracking,
+      untrackFailedBatch,
     ]
   );
 
@@ -452,14 +640,33 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
         !batchingDelayMs || batchingDelayMs < 0 || excludedBatchMessageTypes.includes(messageType);
       let result: Promise<BroadcastMessage>;
       if (shouldSendImmediately) {
-        const outcome = sendImmediately(channelCurrent, message, messageType);
-        result = outcome.sent
-          ? Promise.resolve(message)
-          : Promise.reject(
+        if (acknowledgment) {
+          // With acknowledgement enabled the promise settles with the
+          // acknowledgement outcome, not with the handoff to the channel.
+          // Track before posting: with synchronous delivery the
+          // acknowledgement can already arrive during postMessage.
+          result = new Promise<BroadcastMessage>((resolve, reject) => {
+            startAckTracking(message, { resolve, reject });
+          });
+          const outcome = sendImmediately(channelCurrent, message, messageType);
+          if (!outcome.sent) {
+            untrackFailedBatch(
+              [message],
               outcome.failure instanceof Error
                 ? outcome.failure
                 : new Error('Failed to send message')
             );
+          }
+        } else {
+          const outcome = sendImmediately(channelCurrent, message, messageType);
+          result = outcome.sent
+            ? Promise.resolve(message)
+            : Promise.reject(
+                outcome.failure instanceof Error
+                  ? outcome.failure
+                  : new Error('Failed to send message')
+              );
+        }
       } else {
         result = new Promise<BroadcastMessage>((resolve, reject) => {
           pendingSendsRef.current.set(message.id, { resolve, reject });
@@ -478,6 +685,9 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       excludedBatchMessageTypes,
       sendImmediately,
       scheduleBatchFlush,
+      acknowledgment,
+      startAckTracking,
+      untrackFailedBatch,
     ]
   );
 
@@ -696,6 +906,34 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
             return;
           }
 
+          if (message.type === internalTypes.MESSAGE_ACK) {
+            // Delivery acknowledgement (opt-in): the first acknowledgement
+            // settles the wait - resolve the sendMessage promise of the
+            // send, stop its retry timer and report it. Acknowledgements
+            // addressed to another tab, unknown IDs (already settled or
+            // never tracked) and later duplicates are ignored.
+            const payload = (message as any).message || {};
+            if (payload.ackTo !== source || !Array.isArray(payload.ids)) return;
+            for (const id of payload.ids) {
+              if (typeof id !== 'string') continue;
+              const entry = pendingAcksRef.current.get(id);
+              if (!entry) continue;
+              if (entry.timer) clearTimeout(entry.timer);
+              pendingAcksRef.current.delete(id);
+              entry.pending?.resolve(entry.message);
+              try {
+                onMessageAcknowledgedRef.current?.(entry.message, message.source);
+              } catch (e) {
+                debug.error({
+                  action: 'onMessageAcknowledged',
+                  channelName: resolvedChannelName,
+                  originalError: e instanceof Error ? e.message : String(e),
+                });
+              }
+            }
+            return;
+          }
+
           if (message.type === internalTypes.REQUEST_MESSAGES_HISTORY) {
             const payload = (message as any).message || {};
             if (typeof payload.requestId !== 'string' || !payload.requestId) return;
@@ -774,6 +1012,30 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
             return;
           }
         }
+        // Delivery acknowledgement (opt-in): confirm arrival to the sender
+        // before this tab's own filtering below. Acknowledgement means
+        // "a tab's hook received the message", never "it was processed" -
+        // a message this tab filters out (registeredTypes, expiry) is still
+        // acknowledged, and a retried duplicate is acknowledged again so the
+        // sender stops resending. Internal protocol messages are never
+        // acknowledged.
+        if (acknowledgment && !isInternalType(message.type)) {
+          try {
+            channel.current?.postMessage(
+              createMessage(
+                internalTypes.MESSAGE_ACK,
+                { ids: [message.id], ackTo: message.source },
+                source
+              )
+            );
+          } catch (e) {
+            debug.error({
+              action: 'acknowledgeMessage',
+              channelName: resolvedChannelName,
+              originalError: e instanceof Error ? e.message : String(e),
+            });
+          }
+        }
         if (
           registeredTypesRef.current.length > 0 &&
           !registeredTypesRef.current.includes(message.type)
@@ -827,6 +1089,8 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       internalTypes,
       deduplicationTTL,
       respondToHistoryRequest,
+      acknowledgment,
+      resolvedChannelName,
     ]
   );
 
@@ -839,16 +1103,21 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       const pending = batchingMessagesRef.current;
       batchingMessagesRef.current = [];
       if (pending.length > 0 && !batchingErrorRef.current) {
+        if (acknowledgment) trackBatchForAck(pending);
         try {
           bc.postMessage(pending);
-          settlePendingSends(pending);
+          if (!acknowledgment) settlePendingSends(pending);
         } catch (e) {
           debug.error({
             action: 'flushPendingBatch',
             channelName: bc.name,
             originalError: e instanceof Error ? e.message : String(e),
           });
-          settlePendingSends(pending, e);
+          if (acknowledgment) {
+            untrackFailedBatch(pending, e);
+          } else {
+            settlePendingSends(pending, e);
+          }
         }
       } else if (pending.length > 0) {
         // A previous failed send poisoned the batch: these messages are
@@ -857,13 +1126,17 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       }
       batchingErrorRef.current = false;
     },
-    [settlePendingSends]
+    [settlePendingSends, acknowledgment, trackBatchForAck, untrackFailedBatch]
   );
 
   const closeChannel = useCallback(() => {
     const bc = channel.current;
     if (bc && typeof bc.close === 'function') {
       flushPendingBatch(bc);
+      // After a close no acknowledgement can arrive, so cut every
+      // outstanding acknowledgement wait short instead of letting it fail
+      // later on the dead channel.
+      rejectPendingAcks(new Error(CHANNEL_CLOSED_ERROR));
       if (channelListenerRef.current) {
         bc.removeEventListener('message', channelListenerRef.current);
       }
@@ -876,7 +1149,7 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       channelListenerRef.current = null;
       channelErrorListenerRef.current = null;
     }
-  }, [flushPendingBatch, resolvedChannelName]);
+  }, [flushPendingBatch, rejectPendingAcks, resolvedChannelName]);
 
   const openChannel = useCallback((): BroadcastChannel | null => {
     let bc: BroadcastChannel;
@@ -1038,13 +1311,14 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       // Flush while this connection is still open. A later effect may create
       // a different channel, so never carry this queue into it.
       flushPendingBatch(current);
+      rejectPendingAcks(new Error(CHANNEL_CLOSED_ERROR));
       current.close();
       debug.channel.closed(resolvedChannelName);
       channel.current = null;
       channelListenerRef.current = null;
       channelErrorListenerRef.current = null;
     };
-  }, [resolvedChannelName, openChannel, setErrorMessage, flushPendingBatch]);
+  }, [resolvedChannelName, openChannel, setErrorMessage, flushPendingBatch, rejectPendingAcks]);
 
   useEffect(() => {
     if (cleaningInterval <= 0) return;

@@ -79,9 +79,11 @@ export type TypedPostMessage<TMap extends BroadcastMessageMap> = {
  * message. The promise resolves when the message was handed to the channel
  * (after batching and, on a provable close, one automatic recovery retry) -
  * BroadcastChannel has no delivery acknowledgement, so resolution never
- * means another tab received it. It rejects when the send provably failed:
- * an unclonable payload (`DataCloneError`), a closed channel with recovery
- * unavailable or exhausted, or a failed flush on close/unmount.
+ * means another tab received it. With `acknowledgment: true` it instead
+ * resolves on the first acknowledgement from another tab (and rejects when
+ * no tab acknowledges after every retry). It rejects when the send provably
+ * failed: an unclonable payload (`DataCloneError`), a closed channel with
+ * recovery unavailable or exhausted, or a failed flush on close/unmount.
  */
 export type TypedSendMessage<TMap extends BroadcastMessageMap> = {
   <TType extends RequiredPayloadKeys<TMap>>(
@@ -193,6 +195,56 @@ export interface BroadcastOptions<TMap extends BroadcastMessageMap = LooseMessag
    * data missed while the channel was down; the library never replays.
    */
   onChannelRecovered?: () => void;
+
+  /**
+   * Opt-in delivery acknowledgement between tabs (default: false).
+   *
+   * When true, every message this tab sends is tracked until another tab
+   * acknowledges it. A receiving tab answers every arriving message with an
+   * automatic acknowledgement; when none arrives within `ackTimeoutMs`, the
+   * sender reposts the SAME message (same ID, so receivers deduplicate the
+   * retry and never deliver it twice), up to `maxAckRetries` times.
+   *
+   * Acknowledgement means "another tab's hook received the message": it is
+   * sent on arrival, before that tab's own `registeredTypes`/expiry/dedup
+   * filtering, and it never means the message was processed. The first
+   * acknowledgement wins; acknowledgements from further tabs are ignored.
+   *
+   * Tabs that run without `acknowledgment` never acknowledge, so a message
+   * sent with acknowledgement enabled to only such tabs is retried and then
+   * reported via `onMessageDeliveryFailed`. Enable it on every tab that
+   * should confirm delivery. Internal protocol messages are never tracked
+   * or acknowledged. With no other tab open, every send is retried and then
+   * reported as failed - use `ping()` first when that matters.
+   */
+  acknowledgment?: boolean;
+
+  /**
+   * Milliseconds to wait for an acknowledgement before reposting the same
+   * message (default: 1000). Only used with `acknowledgment: true`.
+   */
+  ackTimeoutMs?: number;
+
+  /**
+   * Number of times the same message is reposted when no acknowledgement
+   * arrives, after the first send (default: 2, so up to 3 sends in total).
+   * Only used with `acknowledgment: true`.
+   */
+  maxAckRetries?: number;
+
+  /**
+   * Fired once per sent message when its first acknowledgement arrives.
+   * `ackedBy` is the acknowledging tab's source name. Only used with
+   * `acknowledgment: true`.
+   */
+  onMessageAcknowledged?: (message: BroadcastMessage, ackedBy: string) => void;
+
+  /**
+   * Fired when a sent message got no acknowledgement after the first send
+   * and every retry, or its acknowledgement wait was cut short by
+   * `closeChannel()`/unmount. Only used with `acknowledgment: true`.
+   */
+  onMessageDeliveryFailed?: (message: BroadcastMessage) => void;
 
   /**
    * @deprecated No-op. The package no longer collects telemetry. The option is still
@@ -316,8 +368,11 @@ export interface BroadcastActions<TMap extends BroadcastMessageMap = LooseMessag
    * exhausted, or a failed flush on close/unmount. BroadcastChannel has no
    * delivery acknowledgement, so resolution never means another tab received
    * the message - like `sentMessages`, it records the send, not delivery.
-   * Attach a `catch` even for fire-and-forget sends, or a failed send
-   * surfaces as an unhandled rejection in addition to the `error` state.
+   * With `acknowledgment: true` it instead resolves on the first
+   * acknowledgement from another tab, and rejects when no tab acknowledged
+   * after every retry or the wait was cut short by close/unmount. Attach a
+   * `catch` even for fire-and-forget sends, or a failed send surfaces as an
+   * unhandled rejection in addition to the `error` state.
    */
   sendMessage: TypedSendMessage<TMap>;
 
@@ -369,4 +424,5 @@ export type InternalMessage =
   | 'PING'
   | 'PONG'
   | 'REQUEST_MESSAGES_HISTORY'
-  | 'MESSAGES_HISTORY_RESPONSE';
+  | 'MESSAGES_HISTORY_RESPONSE'
+  | 'MESSAGE_ACK';
