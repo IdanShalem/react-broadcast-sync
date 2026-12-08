@@ -1,0 +1,50 @@
+---
+title: Delivery Acknowledgement
+description: Confirm that another tab received a message, with bounded retries and delivery-failure reporting.
+head:
+  - tag: script
+    attrs:
+      type: application/ld+json
+    content: '{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Delivery Acknowledgement", "description": "Confirm that another tab received a message, with bounded retries and delivery-failure reporting.", "url": "https://react-broadcast-sync-docs.vercel.app/recipes/delivery-acknowledgement/", "author": {"@type": "Person", "name": "Idan Shalem"}, "isPartOf": {"@type": "WebSite", "name": "react-broadcast-sync documentation", "url": "https://react-broadcast-sync-docs.vercel.app"}}'
+  - tag: script
+    attrs:
+      type: application/ld+json
+    content: '{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Docs", "item": "https://react-broadcast-sync-docs.vercel.app/"}, {"@type": "ListItem", "position": 2, "name": "Delivery Acknowledgement", "item": "https://react-broadcast-sync-docs.vercel.app/recipes/delivery-acknowledgement/"}]}'
+---
+
+Available in **2.9.0 and later**.
+
+`BroadcastChannel` delivers to every other open tab, but it never tells the sender whether a message arrived. For messages that must not be lost silently, like a "sync now" signal or a critical command, enable `acknowledgment`:
+
+```tsx
+const { sendMessage, postMessage } = useBroadcastChannel('checkout', {
+  acknowledgment: true,
+  ackTimeoutMs: 1000, // default; resend when no acknowledgement arrived
+  maxAckRetries: 2, // default; up to 3 sends in total
+  onMessageAcknowledged: (message, ackedBy) => {
+    // `ackedBy` is the source name of the first tab that confirmed
+  },
+  onMessageDeliveryFailed: message => {
+    // no tab acknowledged after every retry
+  },
+});
+
+try {
+  await sendMessage('order-placed', { id: 42 });
+  // resolved: at least one other tab's hook received the message
+} catch {
+  // no tab acknowledged after every retry
+}
+```
+
+## How it works
+
+A receiving tab answers every arriving message with an automatic acknowledgement. The sender waits `ackTimeoutMs`, then reposts the SAME message (same ID, so receivers deduplicate the retry and never deliver it twice) up to `maxAckRetries` times. The first acknowledgement wins; acknowledgements from further tabs are ignored.
+
+## What acknowledgement means, and what it does not
+
+- It means "another tab's hook received the message". The acknowledgement is sent on arrival, before that tab's own `registeredTypes`/expiry filtering, and it never means the message was processed.
+- With `acknowledgment: true`, an awaited [sendMessage](/api/broadcast-actions/#sendmessage) resolves on the first acknowledgement instead of on channel handoff, and rejects when no tab acknowledged after every retry. `postMessage` stays fire-and-forget; use the callbacks for its outcome.
+- Enable it on every tab that should confirm delivery. A tab running without the option never acknowledges, so with no acknowledging tab open every send is retried and then reported through `onMessageDeliveryFailed`. Call [ping](/api/broadcast-actions/) first when that matters.
+- `closeChannel()`/unmount cuts every pending acknowledgement wait short: the send rejects and `onMessageDeliveryFailed` fires, since no acknowledgement can arrive on a closed channel.
+- Internal protocol messages are never acknowledged or tracked. [useSyncedState](/api/use-synced-state/) and [useTabPresence](/api/use-tab-presence/) run their own protocols and are unaffected.

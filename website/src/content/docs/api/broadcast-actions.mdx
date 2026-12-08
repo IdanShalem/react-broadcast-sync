@@ -22,7 +22,7 @@ head:
 | `isPingInProgress`       | `boolean`                                                                                 | `true` while a `ping()` is collecting answers.                                                                        |
 | `error`                  | `string \| null`                                                                          | Set when the browser lacks `BroadcastChannel` or the channel fails.                                                   |
 | `postMessage`            | `(type: string, content: any, options?: SendMessageOptions) => void`                      | Send to every other tab on the channel (fire-and-forget).                                                             |
-| `sendMessage`            | `(type: string, content: any, options?: SendMessageOptions) => Promise<BroadcastMessage>` | Promise-returning send; resolves when the message was handed to the channel, not when other tabs receive it.          |
+| `sendMessage`            | `(type: string, content: any, options?: SendMessageOptions) => Promise<BroadcastMessage>` | Promise-returning send; resolves when the message was handed to the channel. With `acknowledgment` (**2.9.0+**), resolves on the first acknowledgement from another tab instead. |
 | `ping`                   | `(timeoutMs?: number) => Promise<string[]>`                                               | Discover other tabs on the channel; resolves to their source names (yours excluded).                                  |
 | `getLatestMessage`       | `(options?: { type?: string; source?: string }) => BroadcastMessage \| null`              | Most recent received message, optionally filtered. `null` when nothing matches.                                       |
 | `clearReceivedMessages`  | `(options?: ClearReceivedMessagesOptions) => void`                                        | Clear the received log, optionally by `types`, `sources`, or `ids`.                                                   |
@@ -48,6 +48,8 @@ try {
 ```
 
 The promise resolves once the message was **handed to the channel** — after batching and, on a provable channel close, one automatic recovery retry. `BroadcastChannel` has no delivery acknowledgement, so resolution never means another tab received the message; it has the same meaning as a `sentMessages` entry. A pending batched send is flushed on `closeChannel()`/unmount and settles with that flush. Attach a `catch` even for fire-and-forget calls, or a failed send surfaces as an unhandled rejection in addition to the `error` state. Batching, `excludedBatchMessageTypes`, and the expiration options behave exactly as with `postMessage`.
+
+With `acknowledgment: true` (**2.9.0+**) the promise instead resolves on the first **acknowledgement** from another tab, and rejects when no tab acknowledged after the first send and every retry, or when `closeChannel()`/unmount cut the wait short. The receiver answers automatically; retries repost the same message ID, so no tab delivers the message twice. See the [Delivery Acknowledgement recipe](/recipes/delivery-acknowledgement/).
 
 ## getLatestMessage
 

@@ -40,6 +40,11 @@ const typedActions = useBroadcastChannel<DashboardEvents>(channelName, options?)
 | `recovery`                  | `'auto' \| 'manual'`              | `'auto'`   | Automatic recovery on provable channel death: recreates the channel and retries that send once. `'manual'` opts out. **2.4.0+**    |
 | `maxRecoveryAttempts`       | `number`                          | `3`        | Consecutive failed recoveries before the channel stays down until an explicit `reconnect()`. **2.4.0+**                            |
 | `onChannelRecovered`        | `() => void`                      | none       | Fired after a successful automatic recovery; use it to resync. Missed messages are never replayed. **2.4.0+**                      |
+| `acknowledgment`            | `boolean`                         | `false`    | Opt-in delivery acknowledgement: track each sent message until another tab acknowledges it, resending the same message ID on timeout. **2.9.0+** |
+| `ackTimeoutMs`              | `number` (ms)                     | `1000`     | Wait for an acknowledgement before resending the same message. Only with `acknowledgment`. **2.9.0+**                              |
+| `maxAckRetries`             | `number`                          | `2`        | Resends of the same message after the first send when unacknowledged (up to 3 sends in total). Only with `acknowledgment`. **2.9.0+** |
+| `onMessageAcknowledged`     | `(message, ackedBy) => void`      | none       | Fired once per sent message on its first acknowledgement; `ackedBy` is that tab's source name. Only with `acknowledgment`. **2.9.0+** |
+| `onMessageDeliveryFailed`   | `(message) => void`               | none       | Fired when no acknowledgement arrived after every retry, or close/unmount cut the wait short. Only with `acknowledgment`. **2.9.0+** |
 | `telemetry`                 | `boolean`                         | `false`    | Deprecated no-op. The library collects no telemetry ([details](/guides/telemetry/)).                                               |
 
 ## Typed channels (2.5.0+)
