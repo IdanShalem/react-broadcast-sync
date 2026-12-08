@@ -1,3 +1,10 @@
+# [2.9.0](https://github.com/IdanShalem/react-broadcast-sync/compare/v2.8.0...v2.9.0) (2026-12-08)
+
+
+### Features
+
+* opt-in delivery acknowledgement (ACK/retry queue) ([#85](https://github.com/IdanShalem/react-broadcast-sync/issues/85)) ([f2608bc](https://github.com/IdanShalem/react-broadcast-sync/commit/f2608bca96ca76ad51ae860078a9d12c7394b45f))
+
 # [2.8.0](https://github.com/IdanShalem/react-broadcast-sync/compare/v2.7.0...v2.8.0) (2026-12-01)
 
 
