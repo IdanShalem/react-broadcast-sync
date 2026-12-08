@@ -133,3 +133,18 @@ interface TabPresenceResult {
   error: string | null;
 }
 ```
+
+## Delivery acknowledgement options (2.9.0+)
+
+Fields of `BroadcastOptions` for the [Delivery Acknowledgement recipe](/recipes/delivery-acknowledgement/).
+
+```ts
+interface BroadcastOptions {
+  // ...existing fields
+  acknowledgment?: boolean; // default false
+  ackTimeoutMs?: number; // default 1000
+  maxAckRetries?: number; // default 2, so up to 3 sends in total
+  onMessageAcknowledged?: (message: BroadcastMessage, ackedBy: string) => void;
+  onMessageDeliveryFailed?: (message: BroadcastMessage) => void;
+}
+```

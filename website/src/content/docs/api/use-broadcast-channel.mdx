@@ -25,22 +25,27 @@ const typedActions = useBroadcastChannel<DashboardEvents>(channelName, options?)
 
 ## Options
 
-| Option                      | Type                              | Default    | Description                                                                                                                        |
-| --------------------------- | --------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `sourceName`                | `string`                          | generated  | Name attached to every message this tab sends. Keep it unique per tab; a tab ignores messages whose `source` matches its own name. |
-| `namespace`                 | `string`                          | none       | Prefixes the channel name to isolate modules or environments.                                                                      |
-| `registeredTypes`           | `string[]`                        | `[]` (all) | Message types to accept. Others are dropped before state and callbacks.                                                            |
-| `keepLatestMessage`         | `boolean`                         | `false`    | Keep only the single most recent message (one slot across all types).                                                              |
-| `onMessage`                 | `MessageCallback \| OnMessageMap` | none       | Callback(s) fired once per accepted incoming message. A single function, or a type-keyed map.                                      |
-| `cleaningInterval`          | `number` (ms)                     | `1000`     | How often expired messages are swept.                                                                                              |
-| `cleanupDebounceMs`         | `number` (ms)                     | `0`        | Debounce for cleanup. Keep below `cleaningInterval`.                                                                               |
-| `deduplicationTTL`          | `number` (ms)                     | 5 minutes  | How long a seen message ID blocks redelivery.                                                                                      |
-| `batchingDelayMs`           | `number` (ms)                     | `20`       | Window for batching outgoing messages. `0` disables batching.                                                                      |
-| `excludedBatchMessageTypes` | `string[]`                        | `[]`       | Types that always send immediately.                                                                                                |
-| `recovery`                  | `'auto' \| 'manual'`              | `'auto'`   | Automatic recovery on provable channel death: recreates the channel and retries that send once. `'manual'` opts out. **2.4.0+**    |
-| `maxRecoveryAttempts`       | `number`                          | `3`        | Consecutive failed recoveries before the channel stays down until an explicit `reconnect()`. **2.4.0+**                            |
-| `onChannelRecovered`        | `() => void`                      | none       | Fired after a successful automatic recovery; use it to resync. Missed messages are never replayed. **2.4.0+**                      |
-| `telemetry`                 | `boolean`                         | `false`    | Deprecated no-op. The library collects no telemetry ([details](/guides/telemetry/)).                                               |
+| Option                      | Type                              | Default    | Description                                                                                                                                      |
+| --------------------------- | --------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sourceName`                | `string`                          | generated  | Name attached to every message this tab sends. Keep it unique per tab; a tab ignores messages whose `source` matches its own name.               |
+| `namespace`                 | `string`                          | none       | Prefixes the channel name to isolate modules or environments.                                                                                    |
+| `registeredTypes`           | `string[]`                        | `[]` (all) | Message types to accept. Others are dropped before state and callbacks.                                                                          |
+| `keepLatestMessage`         | `boolean`                         | `false`    | Keep only the single most recent message (one slot across all types).                                                                            |
+| `onMessage`                 | `MessageCallback \| OnMessageMap` | none       | Callback(s) fired once per accepted incoming message. A single function, or a type-keyed map.                                                    |
+| `cleaningInterval`          | `number` (ms)                     | `1000`     | How often expired messages are swept.                                                                                                            |
+| `cleanupDebounceMs`         | `number` (ms)                     | `0`        | Debounce for cleanup. Keep below `cleaningInterval`.                                                                                             |
+| `deduplicationTTL`          | `number` (ms)                     | 5 minutes  | How long a seen message ID blocks redelivery.                                                                                                    |
+| `batchingDelayMs`           | `number` (ms)                     | `20`       | Window for batching outgoing messages. `0` disables batching.                                                                                    |
+| `excludedBatchMessageTypes` | `string[]`                        | `[]`       | Types that always send immediately.                                                                                                              |
+| `recovery`                  | `'auto' \| 'manual'`              | `'auto'`   | Automatic recovery on provable channel death: recreates the channel and retries that send once. `'manual'` opts out. **2.4.0+**                  |
+| `maxRecoveryAttempts`       | `number`                          | `3`        | Consecutive failed recoveries before the channel stays down until an explicit `reconnect()`. **2.4.0+**                                          |
+| `onChannelRecovered`        | `() => void`                      | none       | Fired after a successful automatic recovery; use it to resync. Missed messages are never replayed. **2.4.0+**                                    |
+| `acknowledgment`            | `boolean`                         | `false`    | Opt-in delivery acknowledgement: track each sent message until another tab acknowledges it, resending the same message ID on timeout. **2.9.0+** |
+| `ackTimeoutMs`              | `number` (ms)                     | `1000`     | Wait for an acknowledgement before resending the same message. Only with `acknowledgment`. **2.9.0+**                                            |
+| `maxAckRetries`             | `number`                          | `2`        | Resends of the same message after the first send when unacknowledged (up to 3 sends in total). Only with `acknowledgment`. **2.9.0+**            |
+| `onMessageAcknowledged`     | `(message, ackedBy) => void`      | none       | Fired once per sent message on its first acknowledgement; `ackedBy` is that tab's source name. Only with `acknowledgment`. **2.9.0+**            |
+| `onMessageDeliveryFailed`   | `(message) => void`               | none       | Fired when no acknowledgement arrived after every retry, or close/unmount cut the wait short. Only with `acknowledgment`. **2.9.0+**             |
+| `telemetry`                 | `boolean`                         | `false`    | Deprecated no-op. The library collects no telemetry ([details](/guides/telemetry/)).                                                             |
 
 ## Typed channels (2.5.0+)
 

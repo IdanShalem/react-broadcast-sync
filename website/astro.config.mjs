@@ -121,6 +121,7 @@ export default defineConfig({
             { label: 'Optimistic Task Updates', slug: 'recipes/optimistic-updates' },
             { label: 'Multi-tab Form Sync', slug: 'recipes/form-sync' },
             { label: 'Tab Presence', slug: 'recipes/tab-presence' },
+            { label: 'Delivery Acknowledgement', slug: 'recipes/delivery-acknowledgement' },
             { label: 'Late-joining Tabs', slug: 'recipes/late-tabs' },
             { label: 'TanStack Query Invalidation', slug: 'recipes/tanstack-query' },
             { label: 'Cross-tab Logout', slug: 'recipes/cross-tab-logout' },
