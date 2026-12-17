@@ -16,7 +16,11 @@ jobs:
   release:
     name: Release
     # Only release after the CI workflow succeeded on the same commit.
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -31,14 +35,17 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20.11.1
-          cache: 'npm'
+          node-version: 22.24.0
 
       - name: Install dependencies
         run: npm ci
 
+      - name: Install isolated release dependencies
+        run: npm ci --prefix .github/release --ignore-scripts
+
       - name: Release
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npx semantic-release
+        run: |
+          export PATH="$GITHUB_WORKSPACE/.github/release/node_modules/.bin:$PATH"
+          npm run release
