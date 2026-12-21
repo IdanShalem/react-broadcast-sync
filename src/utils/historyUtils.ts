@@ -38,9 +38,37 @@ export const normalizeMessagesHistoryLimit = (limit: unknown): number =>
 export const compareMessagesByTimestamp = (a: BroadcastMessage, b: BroadcastMessage): number =>
   a.timestamp - b.timestamp || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
+/**
+ * UTF-8 byte length of a string. String.length counts UTF-16 code units, so
+ * non-ASCII content (e.g. Hebrew or emoji payloads) would undercount against
+ * the byte caps above by up to 3x and let oversized history responses through.
+ */
+const utf8ByteLength = (value: string): number => {
+  let bytes = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+};
+
 const serializedSize = (msg: BroadcastMessage): number => {
   try {
-    return JSON.stringify(msg).length;
+    return utf8ByteLength(JSON.stringify(msg));
   } catch {
     return Number.POSITIVE_INFINITY;
   }
