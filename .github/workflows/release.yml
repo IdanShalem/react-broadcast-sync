@@ -1,10 +1,13 @@
 name: Release
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+  push:
     branches: [main]
+
+# Serialize releases so two pushes cannot race semantic-release.
+concurrency:
+  group: release-main
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -13,29 +16,26 @@ permissions:
   id-token: write
 
 jobs:
+  # Gate the release on the full CI suite for the same commit.
+        ci:
+        uses: ./.github/workflows/ci.yml
+        secrets: inherit
+
   release:
     name: Release
-    # Only release after the CI workflow succeeded on the same commit.
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+    needs: ci
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
-
-      - name: Checkout main at the verified commit
-        run: git checkout -B main ${{ github.event.workflow_run.head_sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22.24.0
+          registry-url: https://registry.npmjs.org
 
       - name: Install dependencies
         run: npm ci
