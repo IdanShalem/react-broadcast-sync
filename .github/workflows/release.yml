@@ -17,9 +17,9 @@ permissions:
 
 jobs:
   # Gate the release on the full CI suite for the same commit.
-    ci:
-        uses: ./.github/workflows/ci.yml
-        secrets: inherit
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
 
   release:
     name: Release
