@@ -1,3 +1,10 @@
+## [2.9.1](https://github.com/IdanShalem/react-broadcast-sync/compare/v2.9.0...v2.9.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* measure history response caps in UTF-8 bytes, not UTF-16 length ([822edcd](https://github.com/IdanShalem/react-broadcast-sync/commit/822edcdb67d10a401e034f1dffaa277c48e363af))
+
 # [2.9.0](https://github.com/IdanShalem/react-broadcast-sync/compare/v2.8.0...v2.9.0) (2026-12-08)
 
 
