@@ -1,6 +1,6 @@
 {
   "name": "react-broadcast-sync",
-  "version": "2.9.1",
+  "version": "2.9.2",
   "description": "React hook and provider for cross-tab messaging over BroadcastChannel, with a versioned current-state hook and helpers for cross-tab messaging.",
   "main": "dist/index.cjs",
   "module": "dist/index.esm.js",

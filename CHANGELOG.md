@@ -1,3 +1,15 @@
+## [2.9.2](https://github.com/IdanShalem/react-broadcast-sync/compare/v2.9.1...v2.9.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* avoid tearing down BroadcastChannel on runtime option changes ([#95](https://github.com/IdanShalem/react-broadcast-sync/issues/95)) ([fd4228d](https://github.com/IdanShalem/react-broadcast-sync/commit/fd4228db6e9c4af22bc6e7c3ca5c79a522f02d0b))
+* drop dead channel in manual mode and reset recovery attempts on reconnect ([#94](https://github.com/IdanShalem/react-broadcast-sync/issues/94)) ([1cf0ad2](https://github.com/IdanShalem/react-broadcast-sync/commit/1cf0ad27345f3cc0403241c4f9ed29fadadea209))
+* emit .cjs bundle, order exports.types first, and guard process access ([#97](https://github.com/IdanShalem/react-broadcast-sync/issues/97)) ([eba08e7](https://github.com/IdanShalem/react-broadcast-sync/commit/eba08e7fb5c02f86749491911f4a633b31edb167))
+* remove sticky batching error state after send failures ([#93](https://github.com/IdanShalem/react-broadcast-sync/issues/93)) ([d24ad4a](https://github.com/IdanShalem/react-broadcast-sync/commit/d24ad4a8922ba90d9e1fa2b33108bac267fdd11a))
+* restart tab presence session on bfcache pageshow ([#98](https://github.com/IdanShalem/react-broadcast-sync/issues/98)) ([cf4ca22](https://github.com/IdanShalem/react-broadcast-sync/commit/cf4ca22a4c0cd31c696fbc31f267ce1bab67d278))
+* skip idle cleanup re-renders and support dynamic cleanupDebounceMs ([#96](https://github.com/IdanShalem/react-broadcast-sync/issues/96)) ([a1cd6a7](https://github.com/IdanShalem/react-broadcast-sync/commit/a1cd6a7a31ae7c4776af9fa2d8a84174199d5140))
+
 ## [2.9.1](https://github.com/IdanShalem/react-broadcast-sync/compare/v2.9.0...v2.9.1) (2026-12-23)
 
 
