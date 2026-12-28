@@ -366,4 +366,65 @@ describe('automatic recovery (recovery: auto)', () => {
     expect(AutoChannel.instances).toHaveLength(3);
     expect(peer.delivered).toHaveLength(1);
   });
+
+  test('in manual mode, an external close drops the dead channel so reconnect() works', () => {
+    const { result } = renderHook(() =>
+      useBroadcastChannel('auto', { batchingDelayMs: 0, recovery: 'manual' })
+    );
+    const peer = new AutoChannel('auto');
+    const original = AutoChannel.instances[0];
+    killExternally();
+
+    act(() => result.current.postMessage('event', 'fails-on-dead'));
+    expect(result.current.error).toBe('Failed to send message');
+    expect(AutoChannel.instances).toHaveLength(2); // original + peer; no auto-recreate
+    expect(original.listeners.size).toBe(0);
+
+    // Next send before reconnect reports the down-channel state.
+    act(() => result.current.postMessage('event', 'while-down'));
+    expect(result.current.error).toBe(
+      'BroadcastChannel is closed. Call reconnect() to open it again.'
+    );
+
+    let reconnected = false;
+    act(() => {
+      reconnected = result.current.reconnect();
+    });
+    expect(reconnected).toBe(true);
+    expect(result.current.error).toBeNull();
+    expect(AutoChannel.instances).toHaveLength(3);
+
+    act(() => result.current.postMessage('event', 'after-manual-reconnect'));
+    expect(peer.delivered).toHaveLength(1);
+    expect(result.current.error).toBeNull();
+  });
+
+  test('reconnect() resets the consecutive recovery attempts budget', () => {
+    const { result } = renderHook(() =>
+      useBroadcastChannel('auto', { batchingDelayMs: 0, recovery: 'auto', maxRecoveryAttempts: 1 })
+    );
+    const peer = new AutoChannel('auto');
+    killExternally();
+    AutoChannel.bornDead = true;
+
+    // Exhaust the 1-attempt budget and trigger the drop.
+    act(() => result.current.postMessage('event', 'attempt-1'));
+    act(() => result.current.postMessage('event', 'exhausted'));
+    expect(AutoChannel.instances).toHaveLength(3); // original + peer + 1 born-dead
+
+    // Rescue via explicit reconnect(), then immediately kill the new channel externally
+    // before any send succeeds on it. Auto-recovery should have a fresh budget and succeed.
+    AutoChannel.bornDead = false;
+    let reconnected = false;
+    act(() => {
+      reconnected = result.current.reconnect();
+    });
+    expect(reconnected).toBe(true);
+    const reopened = AutoChannel.instances[AutoChannel.instances.length - 1];
+    reopened.closed = true;
+
+    act(() => result.current.postMessage('event', 'auto-recovers-after-reconnect'));
+    expect(result.current.error).toBeNull();
+    expect(peer.delivered).toHaveLength(1);
+  });
 });
