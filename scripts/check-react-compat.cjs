@@ -1,5 +1,5 @@
 // Run from a directory with React 16.8/react-test-renderer 16.8 installed.
-// Copy dist/index.cjs.js beside this script as bundle.cjs first.
+// Copy dist/index.cjs beside this script as bundle.cjs first.
 const React = require('react');
 const Renderer = require('react-test-renderer');
 const { useSyncedState, BroadcastProvider } = require('./bundle.cjs');
