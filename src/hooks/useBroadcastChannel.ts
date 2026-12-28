@@ -129,7 +129,6 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
   const activeSourcesCollector = useRef<Set<string> | null>(null);
   const batchingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const batchingMessagesRef = useRef<BroadcastMessage[]>([]);
-  const batchingErrorRef = useRef(false);
   // sendMessage promises awaiting their batch flush, keyed by message ID.
   // Settled exactly when the message is handed to the channel (resolve) or
   // provably fails to be (reject). postMessage never registers here.
@@ -489,7 +488,6 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
           originalError: error,
         });
         setErrorMessage(error);
-        batchingErrorRef.current = true;
         return { sent: false, failure: e };
       }
     },
@@ -506,10 +504,6 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
         const batch = batchingMessagesRef.current;
         batchingMessagesRef.current = [];
         batchingTimeoutRef.current = null;
-        if (batchingErrorRef.current) {
-          settlePendingSends(batch, new Error('Failed to send message'));
-          return;
-        }
         if (acknowledgment) trackBatchForAck(batch);
         try {
           channelCurrent.postMessage(batch);
@@ -535,7 +529,6 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
               originalError: error,
             });
             setErrorMessage(error);
-            batchingErrorRef.current = true;
             if (acknowledgment) {
               untrackFailedBatch(batch, e);
             } else {
@@ -1102,7 +1095,7 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       }
       const pending = batchingMessagesRef.current;
       batchingMessagesRef.current = [];
-      if (pending.length > 0 && !batchingErrorRef.current) {
+      if (pending.length > 0) {
         if (acknowledgment) trackBatchForAck(pending);
         try {
           bc.postMessage(pending);
@@ -1119,12 +1112,7 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
             settlePendingSends(pending, e);
           }
         }
-      } else if (pending.length > 0) {
-        // A previous failed send poisoned the batch: these messages are
-        // dropped, so their sendMessage promises must reject, not hang.
-        settlePendingSends(pending, new Error('Failed to send message'));
       }
-      batchingErrorRef.current = false;
     },
     [settlePendingSends, acknowledgment, trackBatchForAck, untrackFailedBatch]
   );
