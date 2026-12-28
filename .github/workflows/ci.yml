@@ -56,6 +56,9 @@ jobs:
       - name: Run build
         run: npm run build
 
+      - name: Check package exports
+        run: npm run check:package
+
       - name: Run tests with coverage
         run: npm test -- --coverage
 

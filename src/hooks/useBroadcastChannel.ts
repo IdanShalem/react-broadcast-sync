@@ -47,7 +47,12 @@ const INTERNAL_MESSAGE_TYPES: Record<string, InternalMessage> = {
 } as const;
 
 let flushSyncFn: undefined | ((cb: () => void) => void) = undefined;
-if (process.env.NODE_ENV === 'test') {
+if (
+  typeof process !== 'undefined' &&
+  process.env &&
+  process.env.NODE_ENV === 'test' &&
+  typeof require === 'function'
+) {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     flushSyncFn = require('react-dom').flushSync;
