@@ -389,6 +389,8 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
     },
     [failAckEntry]
   );
+  const rejectPendingAcksRef = useRef(rejectPendingAcks);
+  rejectPendingAcksRef.current = rejectPendingAcks;
 
   const ping = useCallback(
     (timeoutMs: number = 300): Promise<string[]> => {
@@ -1086,6 +1088,8 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       resolvedChannelName,
     ]
   );
+  const handleMessageRef = useRef(handleMessage);
+  handleMessageRef.current = handleMessage;
 
   const flushPendingBatch = useCallback(
     (bc: BroadcastChannel) => {
@@ -1116,15 +1120,17 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
     },
     [settlePendingSends, acknowledgment, trackBatchForAck, untrackFailedBatch]
   );
+  const flushPendingBatchRef = useRef(flushPendingBatch);
+  flushPendingBatchRef.current = flushPendingBatch;
 
   const closeChannel = useCallback(() => {
     const bc = channel.current;
     if (bc && typeof bc.close === 'function') {
-      flushPendingBatch(bc);
+      flushPendingBatchRef.current(bc);
       // After a close no acknowledgement can arrive, so cut every
       // outstanding acknowledgement wait short instead of letting it fail
       // later on the dead channel.
-      rejectPendingAcks(new Error(CHANNEL_CLOSED_ERROR));
+      rejectPendingAcksRef.current(new Error(CHANNEL_CLOSED_ERROR));
       if (channelListenerRef.current) {
         bc.removeEventListener('message', channelListenerRef.current);
       }
@@ -1137,7 +1143,7 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       channelListenerRef.current = null;
       channelErrorListenerRef.current = null;
     }
-  }, [flushPendingBatch, rejectPendingAcks, resolvedChannelName]);
+  }, [resolvedChannelName]);
 
   const openChannel = useCallback((): BroadcastChannel | null => {
     let bc: BroadcastChannel;
@@ -1157,10 +1163,10 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       // event.data may be a single message or an array of messages (batch)
       if (Array.isArray(event.data)) {
         event.data.forEach((message: BroadcastMessage) => {
-          handleMessage({ data: message } as MessageEvent<BroadcastMessage>);
+          handleMessageRef.current({ data: message } as MessageEvent<BroadcastMessage>);
         });
       } else {
-        handleMessage(event);
+        handleMessageRef.current(event);
       }
     };
     const errorListener = () => {
@@ -1180,7 +1186,7 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
     channelErrorListenerRef.current = errorListener;
     debug.channel.created(resolvedChannelName);
     return bc;
-  }, [resolvedChannelName, handleMessage, setErrorMessage]);
+  }, [resolvedChannelName, setErrorMessage]);
 
   // InvalidStateError is the only provable closure signal: the held channel
   // object was closed (spec: postMessage throws it only on a closed channel).
@@ -1302,15 +1308,15 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       }
       // Flush while this connection is still open. A later effect may create
       // a different channel, so never carry this queue into it.
-      flushPendingBatch(current);
-      rejectPendingAcks(new Error(CHANNEL_CLOSED_ERROR));
+      flushPendingBatchRef.current(current);
+      rejectPendingAcksRef.current(new Error(CHANNEL_CLOSED_ERROR));
       current.close();
       debug.channel.closed(resolvedChannelName);
       channel.current = null;
       channelListenerRef.current = null;
       channelErrorListenerRef.current = null;
     };
-  }, [resolvedChannelName, openChannel, setErrorMessage, flushPendingBatch, rejectPendingAcks]);
+  }, [resolvedChannelName, openChannel, setErrorMessage]);
 
   useEffect(() => {
     if (cleaningInterval <= 0) return;
