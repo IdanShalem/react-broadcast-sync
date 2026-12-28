@@ -580,6 +580,158 @@ describe('useBroadcastChannel', () => {
       jest.useRealTimers();
     });
 
+    it('does not re-render on idle cleanup ticks when no messages are expired', async () => {
+      jest.useFakeTimers();
+      let renderCount = 0;
+      const { result, unmount } = renderHook(() => {
+        renderCount += 1;
+        return useBroadcastChannel('test-channel', { cleaningInterval: 1000 });
+      });
+      await waitForChannel();
+      const channel = mockChannels[0];
+
+      const rendersAfterMount = renderCount;
+      act(() => {
+        jest.advanceTimersByTime(5000);
+      });
+      expect(renderCount).toBe(rendersAfterMount);
+
+      // Receive an unexpired message and ensure idle ticks still do not re-render.
+      act(() => {
+        channel.simulateMessage({
+          id: 'live-1',
+          type: 'test',
+          message: 'still-fresh',
+          source: 'another-tab',
+          timestamp: Date.now(),
+          expirationDate: Date.now() + 2500,
+        });
+      });
+      expect(result.current.messages).toHaveLength(1);
+      const rendersAfterReceive = renderCount;
+
+      act(() => {
+        jest.advanceTimersByTime(2000);
+      });
+      expect(result.current.messages).toHaveLength(1);
+      expect(renderCount).toBe(rendersAfterReceive);
+
+      // Next tick passes expirationDate: message is removed once, then idle ticks stop re-rendering.
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(result.current.messages).toHaveLength(0);
+      expect(renderCount).toBe(rendersAfterReceive + 1);
+
+      act(() => {
+        jest.advanceTimersByTime(4000);
+      });
+      expect(renderCount).toBe(rendersAfterReceive + 1);
+
+      unmount();
+      jest.useRealTimers();
+    });
+
+    it('applies runtime updates to cleanupDebounceMs', async () => {
+      jest.useFakeTimers();
+      const { result, rerender, unmount } = renderHook(
+        ({ cleanupDebounceMs }) =>
+          useBroadcastChannel('test-channel', {
+            cleaningInterval: 1000,
+            cleanupDebounceMs,
+          }),
+        { initialProps: { cleanupDebounceMs: 0 } }
+      );
+      await waitForChannel();
+      const channel = mockChannels[0];
+
+      // Switch to a 500ms debounce after initial mount.
+      rerender({ cleanupDebounceMs: 500 });
+
+      act(() => {
+        channel.simulateMessage({
+          id: 'debounce-update-1',
+          type: 'test',
+          message: 'expires-soon',
+          source: 'another-tab',
+          timestamp: Date.now(),
+          expirationDate: Date.now() + 500,
+        });
+      });
+      expect(result.current.messages).toHaveLength(1);
+
+      // At 1000ms the interval fires and schedules the 500ms debounce; message not removed yet.
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(result.current.messages).toHaveLength(1);
+
+      // After the 500ms debounce completes, the expired message is removed.
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+      expect(result.current.messages).toHaveLength(0);
+
+      unmount();
+      jest.useRealTimers();
+    });
+
+    it('logs accurate removed counts when cleanup removes expired messages', async () => {
+      jest.useFakeTimers();
+      const { debug } = await import('../utils/debug');
+      const completedSpy = jest.spyOn(debug.cleanup, 'completed');
+
+      const { result, unmount } = renderHook(() =>
+        useBroadcastChannel('test-channel', { cleaningInterval: 1000 })
+      );
+      await waitForChannel();
+      const channel = mockChannels[0];
+
+      const now = Date.now();
+      act(() => {
+        channel.simulateMessage({
+          id: 'exp-1',
+          type: 'test',
+          message: 'first',
+          source: 'another-tab',
+          timestamp: now,
+          expirationDate: now + 500,
+        });
+        channel.simulateMessage({
+          id: 'exp-2',
+          type: 'test',
+          message: 'second',
+          source: 'another-tab',
+          timestamp: now,
+          expirationDate: now + 500,
+        });
+        channel.simulateMessage({
+          id: 'keep-1',
+          type: 'test',
+          message: 'valid',
+          source: 'another-tab',
+          timestamp: now,
+          expirationDate: now + 10000,
+        });
+      });
+      expect(result.current.messages).toHaveLength(3);
+
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(result.current.messages).toHaveLength(1);
+      expect(completedSpy).toHaveBeenCalledWith(2);
+
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(completedSpy).toHaveBeenLastCalledWith(0);
+
+      completedSpy.mockRestore();
+      unmount();
+      jest.useRealTimers();
+    });
+
     it('handles duplicate messages within TTL', async () => {
       const { result } = renderHook(() =>
         useBroadcastChannel('test-channel', { deduplicationTTL: 5000 })

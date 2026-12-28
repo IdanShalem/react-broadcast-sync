@@ -232,17 +232,31 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
   registeredTypesRef.current = registeredTypes;
 
   const performCleanup = useCallback(() => {
-    setMessages(prev => prev.filter(msg => !isMessageExpired(msg)));
+    debug.cleanup.started();
+    if (!messagesRef.current.some(isMessageExpired)) {
+      debug.cleanup.completed(0);
+      return;
+    }
+    const removedCount = messagesRef.current.filter(isMessageExpired).length;
+    setMessages(prev => {
+      const next = prev.filter(msg => !isMessageExpired(msg));
+      return next.length === prev.length ? prev : next;
+    });
+    debug.cleanup.completed(removedCount);
   }, []);
 
-  const debouncedCleanup = useRef<{
+  const debouncedCleanup = useMemo<{
     (...args: Parameters<typeof performCleanup>): void;
     cancel: () => void;
   }>(
-    cleanupDebounceMs > 0
-      ? debounce(performCleanup, cleanupDebounceMs)
-      : Object.assign(performCleanup, { cancel: () => {} })
-  ).current;
+    () =>
+      cleanupDebounceMs > 0
+        ? debounce(performCleanup, cleanupDebounceMs)
+        : Object.assign((...args: Parameters<typeof performCleanup>) => performCleanup(...args), {
+            cancel: () => {},
+          }),
+    [performCleanup, cleanupDebounceMs]
+  );
 
   const setErrorMessage = useCallback((error: string) => {
     setError(error);
@@ -1324,20 +1338,15 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
     if (cleaningInterval <= 0) return;
 
     const interval = setInterval(() => {
-      debug.cleanup.started();
-      const before = messages.length;
       debouncedCleanup();
-      debug.cleanup.completed(before - messages.length);
     }, cleaningInterval);
 
     return () => {
       clearInterval(interval);
-      // Cancel any pending debounced cleanup on unmount
-      if (cleanupDebounceMs > 0) {
-        debouncedCleanup.cancel?.();
-      }
+      // Cancel any pending debounced cleanup on unmount or option change
+      debouncedCleanup.cancel?.();
     };
-  }, [cleaningInterval, debouncedCleanup, cleanupDebounceMs]);
+  }, [cleaningInterval, debouncedCleanup]);
 
   useEffect(() => {
     const interval = setInterval(() => {
