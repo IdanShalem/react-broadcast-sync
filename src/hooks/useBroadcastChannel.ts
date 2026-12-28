@@ -1215,7 +1215,10 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
 
   const attemptAutoRecovery = useCallback(
     (failedChannel: BroadcastChannel, retry: () => void): boolean => {
-      if (recovery !== 'auto') return false;
+      if (recovery !== 'auto') {
+        dropDeadChannel(failedChannel);
+        return false;
+      }
       if (channel.current !== failedChannel) return false;
       if (recoveryAttemptsRef.current >= maxRecoveryAttempts) {
         dropDeadChannel(failedChannel);
@@ -1264,6 +1267,7 @@ export const useBroadcastChannel = <TMap extends BroadcastMessageMap = LooseMess
       return false;
     }
     if (openChannel() === null) return false;
+    recoveryAttemptsRef.current = 0;
     setError(null);
     return true;
   }, [openChannel, setErrorMessage]);

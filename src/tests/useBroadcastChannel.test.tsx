@@ -1214,11 +1214,39 @@ describe('useBroadcastChannel', () => {
       expect(res2).toHaveLength(0);
     });
 
-    it('in manual mode, reports a failed ping send without throwing or leaving ping stuck', async () => {
+    it('in manual mode, reports a transient failed ping send without dropping the channel or leaving ping stuck', async () => {
       const { result } = renderHook(() =>
         useBroadcastChannel('ping-error', { sourceName: 'A', recovery: 'manual' })
       );
       renderHook(() => useBroadcastChannel('ping-error', { sourceName: 'B' }));
+      const bc = mockChannels[0];
+      bc.postMessage.mockImplementationOnce(() => {
+        throw new Error('Transient send failure');
+      });
+      let failed: Promise<string[]> = Promise.resolve(['unexpected']);
+      act(() => {
+        expect(() => {
+          failed = result.current.ping(100);
+        }).not.toThrow();
+      });
+      expect(await failed).toEqual([]);
+      expect(result.current.error).toBe('Failed to send ping');
+      expect(result.current.isPingInProgress).toBe(false);
+      let sources: string[] = [];
+      await act(async () => {
+        const retry = result.current.ping(100);
+        jest.advanceTimersByTime(101);
+        sources = await retry;
+      });
+      expect(sources).toEqual(['B']);
+      expect(result.current.isPingInProgress).toBe(false);
+    });
+
+    it('in manual mode, drops a closed channel on InvalidStateError during ping so reconnect() works', async () => {
+      const { result } = renderHook(() =>
+        useBroadcastChannel('ping-error-closed', { sourceName: 'A', recovery: 'manual' })
+      );
+      renderHook(() => useBroadcastChannel('ping-error-closed', { sourceName: 'B' }));
       const bc = mockChannels[0];
       bc.postMessage.mockImplementationOnce(() => {
         throw new DOMException('Channel is closed', 'InvalidStateError');
@@ -1232,6 +1260,13 @@ describe('useBroadcastChannel', () => {
       expect(await failed).toEqual([]);
       expect(result.current.error).toBe('Failed to send ping');
       expect(result.current.isPingInProgress).toBe(false);
+
+      let reconnected = false;
+      act(() => {
+        reconnected = result.current.reconnect();
+      });
+      expect(reconnected).toBe(true);
+
       let sources: string[] = [];
       await act(async () => {
         const retry = result.current.ping(100);
