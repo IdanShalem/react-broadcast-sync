@@ -205,3 +205,87 @@ it('isolates namespaces on the same channel name', async () => {
   a.unmount();
   b.unmount();
 });
+
+const dispatchPageShow = (persisted: boolean) => {
+  const event = new Event('pageshow') as PageTransitionEvent;
+  Object.defineProperty(event, 'persisted', { value: persisted });
+  window.dispatchEvent(event);
+};
+
+it('restarts the presence session on bfcache pageshow (event.persisted === true) after pagehide', async () => {
+  const a = renderHook(() =>
+    useTabPresence('dashboard', { sourceName: 'tab-a', heartbeatMs: 1000, staleAfterMs: 4000 })
+  );
+  await tick();
+  expect(a.result.current.count).toBe(1);
+  const firstPort = Channel.ports[0];
+
+  // Simulate a separate open peer tab on the same presence transport that does
+  // not receive this window's pagehide/pageshow events.
+  const peer = new Channel(firstPort.name);
+  const peerSeen: unknown[] = [];
+  peer.addEventListener('message', event => {
+    peerSeen.push(event.data);
+    const packet = event.data as { protocol?: string; type?: string; source?: string };
+    if (packet.type === 'hello') {
+      peer.postMessage({ protocol: packet.protocol, type: 'beat', source: 'tab-peer' });
+    }
+  });
+
+  // Leaving into bfcache disposes the session and announces leave.
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await tick();
+  expect(firstPort.closed).toBe(true);
+  expect(peerSeen.some(p => (p as { type?: string }).type === 'leave')).toBe(true);
+
+  // Restoring from bfcache starts a fresh session, announces hello, and rediscovers peers.
+  act(() => {
+    dispatchPageShow(true);
+  });
+  await tick();
+
+  const restartedPort = Channel.ports.find(p => p !== firstPort && p !== peer && !p.closed);
+  expect(restartedPort).toBeDefined();
+  expect(a.result.current.count).toBe(2);
+  expect(a.result.current.tabs.map(t => t.source)).toEqual(['tab-a', 'tab-peer']);
+  expect(a.result.current.error).toBeNull();
+  expect(peerSeen.some(p => (p as { type?: string }).type === 'hello')).toBe(true);
+
+  // Unmounting disposes the restarted session and cleans up all listeners and timers.
+  a.unmount();
+  peer.close();
+  expect(restartedPort!.closed).toBe(true);
+  expect(restartedPort!.listeners.size).toBe(0);
+  expect(jest.getTimerCount()).toBe(0);
+
+  // A pageshow after unmount does not start a zombie session.
+  const portCountAfterUnmount = Channel.ports.length;
+  act(() => {
+    dispatchPageShow(true);
+  });
+  expect(Channel.ports).toHaveLength(portCountAfterUnmount);
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+it('ignores pageshow events when event.persisted is false', async () => {
+  const a = renderHook(() =>
+    useTabPresence('dashboard', { sourceName: 'tab-a', heartbeatMs: 1000, staleAfterMs: 4000 })
+  );
+  await tick();
+  expect(Channel.ports).toHaveLength(1);
+  const original = Channel.ports[0];
+
+  act(() => {
+    dispatchPageShow(false);
+  });
+  await tick();
+
+  expect(Channel.ports).toHaveLength(1);
+  expect(original.closed).toBe(false);
+  expect(a.result.current.count).toBe(1);
+
+  a.unmount();
+  expect(jest.getTimerCount()).toBe(0);
+});

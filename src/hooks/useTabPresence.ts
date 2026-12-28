@@ -110,22 +110,36 @@ export const useTabPresence = (
       staleAfterMs,
       sourceName: source,
     };
-    const session = createPresenceSession(
-      () =>
-        new BroadcastChannel(
-          `react-broadcast-sync:presence:v1:${JSON.stringify([channel, namespace])}`
-        ),
-      tabs => {
-        if (alive) setView(current => ({ ...current, identity, tabs }));
-      },
-      reportError,
-      sessionOptions
-    );
+    const startSession = () =>
+      createPresenceSession(
+        () =>
+          new BroadcastChannel(
+            `react-broadcast-sync:presence:v1:${JSON.stringify([channel, namespace])}`
+          ),
+        tabs => {
+          if (alive) setView(current => ({ ...current, identity, tabs }));
+        },
+        reportError,
+        sessionOptions
+      );
+    let session = startSession();
     const onPageHide = () => session.dispose();
-    if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide);
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted || !alive) return;
+      session.dispose();
+      setView({ identity, tabs: [], error: null });
+      session = startSession();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', onPageHide);
+      window.addEventListener('pageshow', onPageShow);
+    }
     return () => {
       alive = false;
-      if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', onPageHide);
+        window.removeEventListener('pageshow', onPageShow);
+      }
       session.dispose();
     };
   }, [channel, namespace, heartbeatMs, staleAfterMs, identity, source]);
